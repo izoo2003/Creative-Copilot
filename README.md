@@ -9,9 +9,15 @@ Two rules define the product:
 
 The sample brand is **Izoo2003**. Forty synthetic ads load the first time the API starts. Sample files live in `fixtures/`.
 
+## Live demo
+
+[https://creative-copilot-project.vercel.app](https://creative-copilot-project.vercel.app)
+
+The page calls the API at `https://creative-copilot.up.railway.app`. Upload `fixtures/Brand_Guide.pdf` from this repo, then ask the questions below. **View trace** needs a Phoenix host, which this demo does not include.
+
 ## Try a conversation
 
-1. Open the UI and drop `fixtures/Brand_Guide.pdf`. The badge moves **queued → processing → ready**.
+1. Open the [live demo](https://creative-copilot-project.vercel.app) (or http://localhost:8080 after `docker compose up`) and drop `fixtures/Brand_Guide.pdf`. The badge moves **queued → processing → ready**.
 2. *What are the main rules in the brand guide?* — search over the PDF, with citation chips.
 3. *Which five ads had the best return on spend last month?* — SQL on `ad_metrics`.
 4. *Do the hooks of our five highest click-through ads follow the brand guide?* — both tools in one turn.
