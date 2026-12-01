@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { AdsPanel } from "./AdsPanel";
 import { ApiError, createConversation, getMessages } from "./api";
 import { Chat, type UiMessage } from "./Chat";
 import { UploadPanel } from "./UploadPanel";
@@ -10,6 +11,7 @@ export function App() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [banner, setBanner] = useState<string | null>(null);
+  const [view, setView] = useState<"chat" | "ads">("chat");
 
   useEffect(() => {
     let stopped = false;
@@ -51,16 +53,42 @@ export function App() {
     <main className="shell">
       <UploadPanel conversationId={conversationId} />
       <div className="chat-column">
-        <header>
-          <h1>Creative Copilot</h1>
-          <p className="muted">Izoo2003 ads and uploaded files.</p>
+        <header className="topbar">
+          <div>
+            <h1>Creative Copilot</h1>
+            <p className="muted">Izoo2003 ads and uploaded files.</p>
+          </div>
+          <div className="view-switch" role="tablist" aria-label="Section">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === "chat"}
+              className={view === "chat" ? "switch-on" : "switch-off"}
+              onClick={() => setView("chat")}
+            >
+              Chat
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === "ads"}
+              className={view === "ads" ? "switch-on" : "switch-off"}
+              onClick={() => setView("ads")}
+            >
+              Ads
+            </button>
+          </div>
         </header>
         {banner ? (
           <p className="banner" role="alert">
             {banner}
           </p>
         ) : null}
-        <Chat conversationId={conversationId} messages={messages} onMessages={setMessages} />
+        {view === "chat" ? (
+          <Chat conversationId={conversationId} messages={messages} onMessages={setMessages} />
+        ) : (
+          <AdsPanel />
+        )}
       </div>
     </main>
   );

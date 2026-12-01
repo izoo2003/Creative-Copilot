@@ -13,7 +13,7 @@ The sample brand is **Izoo2003**. Forty synthetic ads load the first time the AP
 
 [https://creative-copilot-project.vercel.app](https://creative-copilot-project.vercel.app)
 
-The page calls the API at `https://creative-copilot.up.railway.app`. Upload `fixtures/Brand_Guide.pdf` from this repo, then ask the questions below. **View trace** needs a Phoenix host, which this demo does not include.
+The page calls the API at `https://creative-copilot.up.railway.app`. That address has to answer before the chat box unlocks or an upload can be saved. On Vercel, set `VITE_API_BASE_URL` to that URL **before** the frontend build; Vite bakes it into the bundle. Upload `fixtures/Brand_Guide.pdf` from this repo, then ask the questions below. Use **Ads** to see the seeded rows and their ratios. **View trace** needs a Phoenix host, which this demo does not include.
 
 ## Try a conversation
 
@@ -119,6 +119,7 @@ make down
 | Method | Path | What it does |
 |---|---|---|
 | `GET` | `/health` | Liveness. |
+| `GET` | `/api/ads` | Seeded ads and the ratios from `ad_metrics`. |
 | `POST` | `/api/uploads` | Queue a PDF or text file. Returns `202`. |
 | `GET` | `/api/uploads` | List uploads for the demo user. |
 | `GET` | `/api/uploads/{id}` | Status, stage, progress, error, embed cost. |
@@ -141,7 +142,7 @@ Longer notes are in `DECISIONS.md` and `docs/03_TECH_STACK.md`.
 | Hybrid search + RRF | Vector search catches paraphrases. Full text catches rule numbers, hex colours, and exact words. Fusion needs no score calibration. |
 | Custom LangGraph | `load_context` and `verify` are explicit steps. Tool calling is the router: zero, one, or both tools. |
 | LangChain only at the edge | Gemini chat and tool binding. `ads/`, `retrieval/`, and `ingestion/` are plain Python and have unit tests. |
-| Postgres job queue | The worker is a second process on the same image. A restart can reclaim a job left in `processing`. |
+| Postgres job queue | The API process also claims jobs, so one hosted container can finish an upload. Compose still runs a separate worker. A restart can reclaim a job left in `processing`. |
 | File bytes in Postgres | API and worker need no shared disk. Uploads are capped at 20 MB. |
 | Phoenix | One container for the trace tree. Every Gemini call also writes `llm_usage`, so cost does not depend on Phoenix having a price for the model id. |
 | Model ids in `.env` | `LLM_MODEL` and `EMBEDDING_MODEL` change when Google rotates names. Embeddings are 768 dimensions so pgvector can index them with HNSW. |

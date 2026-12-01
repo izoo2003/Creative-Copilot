@@ -55,7 +55,9 @@ class Settings(BaseSettings):
     phoenix_project_name: str = "creative-copilot"
     phoenix_ui_url: str = "http://localhost:6006"
     eval_api_url: str = "http://localhost:8000"
-    cors_origins: str = "http://localhost:5173,http://localhost:8080"
+    cors_origins: str = (
+        "http://localhost:5173,http://localhost:8080,https://creative-copilot-project.vercel.app"
+    )
 
     @field_validator("google_api_key_1", "google_api_key_2", "google_api_key_3")
     @classmethod

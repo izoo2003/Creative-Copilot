@@ -6,7 +6,7 @@ import logging
 import os
 import signal
 import socket
-import time
+import threading
 
 from copilot.db import open_pool
 from copilot.ingestion.parse import DocumentReadError
@@ -39,38 +39,49 @@ def run_once(conn, client: GeminiClient, settings, worker_id: str, pool=None) ->
     return True
 
 
+def poll_until(stop: threading.Event, settings, client: GeminiClient, pool, worker_id: str | None = None) -> None:
+    """Claim jobs until ``stop`` is set. The caller owns ``pool`` and any signal handlers."""
+    if worker_id is None:
+        worker_id = f"{socket.gethostname()}:{os.getpid()}"
+    log.info("upload worker %s started", worker_id)
+    try:
+        while not stop.is_set():
+            worked = False
+            try:
+                with pool.connection() as conn:
+                    worked = run_once(conn, client, settings, worker_id, pool)
+            except Exception:
+                log.exception("upload worker %s tick failed", worker_id)
+            if worked or stop.is_set():
+                continue
+            stop.wait(settings.job_poll_interval_s)
+    finally:
+        log.info("upload worker %s stopped", worker_id)
+
+
 def serve(settings=None) -> None:
     """Poll until SIGTERM or SIGINT."""
     if settings is None:
         from copilot.config import get_settings
 
         settings = get_settings()
-    stopped = False
+    stop = threading.Event()
 
     def request_stop(_signum: int, _frame: object) -> None:
-        nonlocal stopped
-        stopped = True
+        stop.set()
 
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
 
-    worker_id = f"{socket.gethostname()}:{os.getpid()}"
     from copilot.obs.tracing import setup_tracing
 
     setup_tracing(settings)
     client = GeminiClient(settings)
     pool = open_pool(settings.database_url)
-    log.info("upload worker %s started", worker_id)
     try:
-        while not stopped:
-            with pool.connection() as conn:
-                worked = run_once(conn, client, settings, worker_id, pool)
-            if worked or stopped:
-                continue
-            time.sleep(settings.job_poll_interval_s)
+        poll_until(stop, settings, client, pool)
     finally:
         pool.close()
-        log.info("upload worker %s stopped", worker_id)
 
 
 def main() -> None:

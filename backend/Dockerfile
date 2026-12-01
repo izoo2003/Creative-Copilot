@@ -13,4 +13,5 @@ RUN uv sync --frozen --no-dev
 
 EXPOSE 8000
 
-CMD ["uv", "run", "--frozen", "--no-dev", "uvicorn", "copilot.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+# Railway sets PORT (often 8080). Local Compose leaves it unset, so the API stays on 8000.
+CMD uv run --frozen --no-dev uvicorn copilot.api.app:app --host 0.0.0.0 --port ${PORT:-8000}

@@ -98,6 +98,31 @@ export function traceUrl(traceId: string): string {
   return `${phoenix}/redirects/traces/${traceId}`;
 }
 
+export type AdRow = {
+  ad_id: string;
+  ad_name: string;
+  campaign: string;
+  format: string;
+  duration_s: number | null;
+  hook: string;
+  cta: string;
+  launched_on: string;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  purchases: number;
+  revenue: number;
+  roas: number | null;
+  ctr: number | null;
+  cost_per_purchase: number | null;
+  cvr: number | null;
+};
+
+export async function listAds(): Promise<AdRow[]> {
+  const body: { ads: AdRow[] } = await readJson(await fetch(apiUrl("/api/ads")));
+  return body.ads;
+}
+
 export async function listUploads(): Promise<UploadStatus[]> {
   return readJson(await fetch(apiUrl("/api/uploads")));
 }

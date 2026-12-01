@@ -54,6 +54,66 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   min-height: 100vh;
 }
 
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.view-switch {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.switch-off {
+  background: transparent;
+  color: #1b3a4b;
+  border: 1px solid #b7aa9b;
+}
+
+.switch-on {
+  background: #1b3a4b;
+  color: #f4efe6;
+}
+
+.ads {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ads-table {
+  flex: 1;
+  overflow: auto;
+  background: #fffdf8;
+  border: 1px solid #d9cfc2;
+  border-radius: 8px;
+}
+
+.ads-table table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-size: 0.88rem;
+}
+
+.ads-table th, .ads-table td {
+  border-bottom: 1px solid #d9cfc2;
+  padding: 0.35rem 0.55rem;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.ads-table th {
+  position: sticky;
+  top: 0;
+  background: #fffdf8;
+}
+
 .chat {
   display: flex;
   flex-direction: column;

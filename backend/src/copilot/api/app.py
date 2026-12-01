@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
+import socket
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -11,6 +14,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import ValidationError
 
 from copilot.ads.seed import seed_if_empty
+from copilot.api.ads import register_ads_routes
 from copilot.api.chat import register_chat_routes
 from copilot.api.uploads import register_upload_routes
 from copilot.config import cors_origin_list, get_settings
@@ -35,6 +39,7 @@ def register_routes(app: FastAPI) -> None:
     )
     register_upload_routes(app)
     register_chat_routes(app)
+    register_ads_routes(app)
 
 
 @asynccontextmanager
@@ -66,7 +71,22 @@ async def lifespan(app: FastAPI):
             saver.setup()
             app.state.checkpointer = saver
             app.state.graph = compile_graph(saver)
-            yield
+            from copilot.jobs.worker import poll_until
+
+            stop_worker = threading.Event()
+            worker = threading.Thread(
+                target=poll_until,
+                args=(stop_worker, settings, app.state.client, pool),
+                kwargs={"worker_id": f"{socket.gethostname()}:{os.getpid()}:api"},
+                name="upload-worker",
+                daemon=True,
+            )
+            worker.start()
+            try:
+                yield
+            finally:
+                stop_worker.set()
+                worker.join(timeout=30)
         finally:
             saver_cm.__exit__(None, None, None)
     finally:
@@ -86,7 +106,9 @@ def create_app() -> FastAPI:
 
 
 def _cors_origins() -> list[str]:
-    default = "http://localhost:5173,http://localhost:8080"
+    default = (
+        "http://localhost:5173,http://localhost:8080,https://creative-copilot-project.vercel.app"
+    )
     try:
         raw = get_settings().cors_origins
     except ValidationError:

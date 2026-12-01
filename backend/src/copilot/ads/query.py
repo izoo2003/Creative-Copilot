@@ -189,6 +189,20 @@ def build_ad_query(
     return AdQuery(sql, params, resolved)
 
 
+LIST_ADS_SQL = (
+    "SELECT\n    "
+    + ",\n    ".join(_AD_COLUMNS)
+    + "\nFROM ad_metrics\nWHERE user_id = %(user_id)s\nORDER BY ad_id"
+)
+
+
+def list_ads(conn: psycopg.Connection, user_id: str = DEMO_USER) -> list[dict[str, Any]]:
+    """Return every ad for one user, with ratios from the view."""
+    with conn.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(LIST_ADS_SQL, {"user_id": user_id})
+        return [dict(row) for row in cursor.fetchall()]
+
+
 def query_ad_data(
     conn: psycopg.Connection,
     *,
