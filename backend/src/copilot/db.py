@@ -111,21 +111,23 @@ def open_pool(database_url: str) -> ConnectionPool:
     for attempt in range(1, 16):
         pool: ConnectionPool | None = None
         try:
+            with psycopg.connect(database_url, connect_timeout=8) as conn:
+                conn.execute("SELECT 1")
             pool = ConnectionPool(
                 conninfo=database_url,
                 min_size=1,
                 max_size=5,
                 open=True,
-                timeout=5,
-                kwargs={"connect_timeout": 5},
+                timeout=10,
+                kwargs={"connect_timeout": 8},
             )
-            pool.wait(timeout=5)
+            pool.wait(timeout=10)
             return pool
         except Exception as exc:
             last_error = exc
             if pool is not None:
                 pool.close()
-            log.warning("database is not ready (attempt %s)", attempt)
+            log.warning("database is not ready (attempt %s): %s", attempt, type(exc).__name__)
             time.sleep(1)
     assert last_error is not None
     raise last_error
