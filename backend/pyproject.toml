@@ -1,0 +1,42 @@
+[project]
+name = "copilot"
+version = "0.0.1"
+description = "Creative Copilot backend"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2",
+    "pydantic-settings>=2",
+    "google-genai",
+    "fastapi>=0.165.0",
+    "uvicorn[standard]>=0.55.0",
+    "psycopg[binary,pool]>=3.3.9",
+    "python-multipart>=0.0.34",
+    "pymupdf>=1.26,<2",
+    "langgraph>=1.2.25",
+    "langgraph-checkpoint-postgres>=3.2.1",
+    "arize-phoenix-otel>=0.16",
+    "openinference-instrumentation-langchain>=0.1.90",
+    "openinference-instrumentation-google-genai>=1.6.7",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "src"]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "pyyaml>=6",
+]

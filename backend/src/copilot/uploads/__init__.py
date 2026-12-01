@@ -1,0 +1,1 @@
+"""Upload checks. Framework-free."""

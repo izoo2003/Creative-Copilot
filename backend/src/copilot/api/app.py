@@ -1,0 +1,97 @@
+"""FastAPI application."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
+from pydantic import ValidationError
+
+from copilot.ads.seed import seed_if_empty
+from copilot.api.chat import register_chat_routes
+from copilot.api.uploads import register_upload_routes
+from copilot.config import cors_origin_list, get_settings
+from copilot.db import apply_migrations, open_pool
+from copilot.llm.client import GeminiClient
+
+log = logging.getLogger("uvicorn.error")
+
+HEALTH_TEXT = "I am running."
+
+
+def health() -> PlainTextResponse:
+    return PlainTextResponse(HEALTH_TEXT)
+
+
+def register_routes(app: FastAPI) -> None:
+    app.add_api_route(
+        "/health",
+        health,
+        methods=["GET"],
+        response_class=PlainTextResponse,
+    )
+    register_upload_routes(app)
+    register_chat_routes(app)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    pool = open_pool(settings.database_url)
+    try:
+        with pool.connection() as conn:
+            applied = apply_migrations(conn)
+        if applied:
+            log.info("applied migrations: %s", ", ".join(applied))
+        with pool.connection() as conn:
+            inserted = seed_if_empty(conn)
+        if inserted:
+            log.info("seeded %s ads", inserted)
+        app.state.settings = settings
+        app.state.pool = pool
+        app.state.client = GeminiClient(settings)
+        from copilot.obs.tracing import setup_tracing
+
+        setup_tracing(settings)
+        from langgraph.checkpoint.postgres import PostgresSaver
+
+        from copilot.agent.graph import compile_graph
+
+        saver_cm = PostgresSaver.from_conn_string(settings.database_url)
+        saver = saver_cm.__enter__()
+        try:
+            saver.setup()
+            app.state.checkpointer = saver
+            app.state.graph = compile_graph(saver)
+            yield
+        finally:
+            saver_cm.__exit__(None, None, None)
+    finally:
+        pool.close()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Creative Copilot", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins(),
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    register_routes(app)
+    return app
+
+
+def _cors_origins() -> list[str]:
+    default = "http://localhost:5173,http://localhost:8080"
+    try:
+        raw = get_settings().cors_origins
+    except ValidationError:
+        raw = default
+    return cors_origin_list(raw) or cors_origin_list(default)
+
+
+app = create_app()

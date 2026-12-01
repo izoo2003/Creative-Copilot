@@ -1,0 +1,89 @@
+# Ten known questions. expected_tools is the exact set for that turn.
+# sql_golden numbers are computed at run time, not stored here.
+
+- id: main_rules
+  turns:
+    - text: What are the main rules in the brand guide?
+      expected_tools: [search_documents]
+      must_cite:
+        document: Brand_Guide.pdf
+
+- id: top_roas
+  turns:
+    - text: Which five ads had the best return on spend last month? List each ad id and its return on spend.
+      expected_tools: [query_ad_data]
+      sql_golden:
+        metric: roas
+        period: last_month
+        order: desc
+        limit: 5
+        match: [ad_id, roas]
+
+- id: hooks_vs_guide
+  turns:
+    - text: Do the hooks of our five highest click-through ads from last month follow the brand guide?
+      expected_tools: [query_ad_data, search_documents]
+      must_mention_any: ["guaranteed", "LAST CHANCE", "Cures", "emoji", "shouting"]
+
+- id: lowest_cpa
+  turns:
+    - text: Which five ads had the highest click-through rate last month?
+      expected_tools: [query_ad_data]
+    - text: Of those five, which had the lowest cost per purchase?
+      expected_tools: [query_ad_data]
+      sql_golden:
+        metric: cpa
+        period: last_month
+        order: asc
+        limit: 1
+        match: [ad_id, cost_per_purchase]
+        ids_from:
+          metric: ctr
+          period: last_month
+          order: desc
+          limit: 5
+
+- id: discounts
+  turns:
+    - text: What does the guide say about discounts?
+      expected_tools: [search_documents]
+      must_abstain: true
+
+- id: small_talk
+  turns:
+    - text: Hi, what can you do?
+      expected_tools: []
+
+- id: spend_by_campaign
+  turns:
+    - text: What is the total spend by campaign, for all time?
+      expected_tools: [query_ad_data]
+      sql_golden:
+        metric: spend
+        period: all_time
+        group_by: campaign
+        order: desc
+        limit: 10
+        match: [campaign, spend]
+
+- id: brand_colours
+  turns:
+    - text: What ink colour does the brand guide give?
+      expected_tools: [search_documents]
+      must_cite:
+        document: Brand_Guide.pdf
+        page: 3
+      must_mention_all: ["#1B3A4B"]
+
+- id: recent_ads
+  turns:
+    - text: How did recent ads do?
+      expected_tools: [query_ad_data]
+      must_state_period: true
+
+- id: zero_purchases
+  turns:
+    - text: What is the cost per purchase for ad AD-0021?
+      expected_tools: [query_ad_data]
+      must_mention_all: ["AD-0021"]
+      must_be_unavailable: true
