@@ -120,13 +120,6 @@ def _public_error(exc: Exception) -> str:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Creative Copilot", lifespan=lifespan)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=_cors_origins(),
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-    register_routes(app)
 
     @app.middleware("http")
     async def reject_until_ready(request: Request, call_next):
@@ -138,6 +131,14 @@ def create_app() -> FastAPI:
             )
         return await call_next(request)
 
+    # Added last so it stays outside the startup guard and still stamps CORS on a 503.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins(),
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    register_routes(app)
     return app
 
 
