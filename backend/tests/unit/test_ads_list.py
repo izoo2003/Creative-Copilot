@@ -19,6 +19,18 @@ def test_ads_sql_reads_the_metrics_view() -> None:
         assert column in LIST_ADS_SQL
 
 
+def test_compose_database_url_uses_pghost(monkeypatch) -> None:
+    from copilot.config import hosted_database_url
+
+    monkeypatch.setenv("PGHOST", "postgres.railway.internal")
+    monkeypatch.setenv("PGUSER", "postgres")
+    monkeypatch.setenv("PGPASSWORD", "s 3")
+    monkeypatch.setenv("PGDATABASE", "railway")
+    monkeypatch.delenv("PGPORT", raising=False)
+
+    assert hosted_database_url() == "postgresql://postgres:s%203@postgres.railway.internal:5432/railway"
+
+
 def test_default_cors_includes_the_live_app() -> None:
     default = Settings.model_fields["cors_origins"].default
     assert "https://creative-copilot-project.vercel.app" in default

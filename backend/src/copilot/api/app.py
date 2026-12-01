@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import ValidationError
 
 from copilot.ads.seed import seed_if_empty
@@ -109,6 +109,12 @@ async def lifespan(app: FastAPI):
 def _public_error(exc: Exception) -> str:
     text = re.sub(r"postgres(?:ql)?://\S+", "postgresql://***", str(exc))
     text = re.sub(r"(?i)(password|secret|api[_ ]?key)\s*[=:]\s*\S+", r"\1=***", text)
+    if "host 'db'" in text or 'host "db"' in text:
+        return (
+            "Startup failed: DATABASE_URL is not set. "
+            "Add Postgres on Railway and set DATABASE_URL to its connection string. "
+            "The database has to provide the vector extension."
+        )
     return f"Startup failed: {text[:400]}"
 
 
@@ -121,6 +127,17 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     register_routes(app)
+
+    @app.middleware("http")
+    async def reject_until_ready(request: Request, call_next):
+        error = getattr(request.app.state, "startup_error", None)
+        if error and request.url.path != "/health":
+            return JSONResponse(
+                status_code=503,
+                content={"error": {"code": "starting", "message": error}},
+            )
+        return await call_next(request)
+
     return app
 
 

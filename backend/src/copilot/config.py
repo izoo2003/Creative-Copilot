@@ -1,7 +1,9 @@
 """Typed environment settings. Every env var is read here."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -73,6 +75,15 @@ class Settings(BaseSettings):
         if not text:
             raise ValueError("model id is empty")
         return text
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def database_url_prefers_hosted(cls, value: object) -> object:
+        text = str(value or "").strip()
+        if text and not _is_compose_database(text):
+            return text
+        hosted = hosted_database_url()
+        return hosted or text
 
     @field_validator("database_url")
     @classmethod
@@ -146,6 +157,26 @@ class Settings(BaseSettings):
 
     def chat_models(self) -> list[str]:
         return [self.llm_model, self.llm_fallback_model_1, self.llm_fallback_model_2]
+
+
+def hosted_database_url() -> str | None:
+    """A Postgres URL from Railway-style variables, when DATABASE_URL still points at Compose."""
+    for name in ("DATABASE_PRIVATE_URL", "DATABASE_PUBLIC_URL"):
+        value = os.environ.get(name, "").strip()
+        if value.startswith(("postgresql://", "postgres://")) and not _is_compose_database(value):
+            return value
+    host = os.environ.get("PGHOST", "").strip()
+    user = os.environ.get("PGUSER", "").strip()
+    database = os.environ.get("PGDATABASE", "").strip()
+    if not host or host == "db" or not user or not database:
+        return None
+    port = os.environ.get("PGPORT", "5432").strip() or "5432"
+    password = quote(os.environ.get("PGPASSWORD", ""), safe="")
+    return f"postgresql://{quote(user, safe='')}:{password}@{host}:{port}/{database}"
+
+
+def _is_compose_database(url: str) -> bool:
+    return "@db:" in url or "@db/" in url
 
 
 def cors_origin_list(raw: str) -> list[str]:
