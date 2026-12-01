@@ -15,4 +15,4 @@ RUN uv sync --frozen --no-dev
 ENV PORT=8080
 EXPOSE 8080
 
-CMD uv run --frozen --no-dev uvicorn copilot.api.app:app --host 0.0.0.0 --port ${PORT}
+CMD ["uv", "run", "--frozen", "--no-dev", "python", "-m", "copilot.api.serve"]

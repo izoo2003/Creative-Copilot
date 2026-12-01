@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import socket
 import threading
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from pydantic import ValidationError
@@ -26,7 +27,10 @@ log = logging.getLogger("uvicorn.error")
 HEALTH_TEXT = "I am running."
 
 
-def health() -> PlainTextResponse:
+def health(request: Request) -> PlainTextResponse:
+    error = getattr(request.app.state, "startup_error", None)
+    if error:
+        return PlainTextResponse(error, status_code=500)
     return PlainTextResponse(HEALTH_TEXT)
 
 
@@ -44,9 +48,14 @@ def register_routes(app: FastAPI) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    settings = get_settings()
-    pool = open_pool(settings.database_url)
+    app.state.startup_error = None
+    pool = None
+    saver_cm = None
+    stop_worker = None
+    worker = None
     try:
+        settings = get_settings()
+        pool = open_pool(settings.database_url)
         with pool.connection() as conn:
             applied = apply_migrations(conn)
         if applied:
@@ -67,30 +76,40 @@ async def lifespan(app: FastAPI):
 
         saver_cm = PostgresSaver.from_conn_string(settings.database_url)
         saver = saver_cm.__enter__()
-        try:
-            saver.setup()
-            app.state.checkpointer = saver
-            app.state.graph = compile_graph(saver)
-            from copilot.jobs.worker import poll_until
+        saver.setup()
+        app.state.checkpointer = saver
+        app.state.graph = compile_graph(saver)
+        from copilot.jobs.worker import poll_until
 
-            stop_worker = threading.Event()
-            worker = threading.Thread(
-                target=poll_until,
-                args=(stop_worker, settings, app.state.client, pool),
-                kwargs={"worker_id": f"{socket.gethostname()}:{os.getpid()}:api"},
-                name="upload-worker",
-                daemon=True,
-            )
-            worker.start()
-            try:
-                yield
-            finally:
-                stop_worker.set()
-                worker.join(timeout=30)
-        finally:
-            saver_cm.__exit__(None, None, None)
+        stop_worker = threading.Event()
+        worker = threading.Thread(
+            target=poll_until,
+            args=(stop_worker, settings, app.state.client, pool),
+            kwargs={"worker_id": f"{socket.gethostname()}:{os.getpid()}:api"},
+            name="upload-worker",
+            daemon=True,
+        )
+        worker.start()
+    except Exception as exc:
+        app.state.startup_error = _public_error(exc)
+        log.exception("startup failed")
+    try:
+        yield
     finally:
-        pool.close()
+        if stop_worker is not None:
+            stop_worker.set()
+        if worker is not None:
+            worker.join(timeout=30)
+        if saver_cm is not None:
+            saver_cm.__exit__(None, None, None)
+        if pool is not None:
+            pool.close()
+
+
+def _public_error(exc: Exception) -> str:
+    text = re.sub(r"postgres(?:ql)?://\S+", "postgresql://***", str(exc))
+    text = re.sub(r"(?i)(password|secret|api[_ ]?key)\s*[=:]\s*\S+", r"\1=***", text)
+    return f"Startup failed: {text[:400]}"
 
 
 def create_app() -> FastAPI:
