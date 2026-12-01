@@ -78,7 +78,12 @@ export type HistoryMessage = {
   calls?: ModelCall[];
 };
 
-const base = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
+const configured = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
+const base =
+  configured ||
+  (typeof window !== "undefined" && window.location.hostname.endsWith(".vercel.app")
+    ? "https://creative-copilot.up.railway.app"
+    : "");
 
 export class ApiError extends Error {
   status: number;

@@ -13,7 +13,7 @@ The sample brand is **Izoo2003**. Forty synthetic ads load the first time the AP
 
 [https://creative-copilot-project.vercel.app](https://creative-copilot-project.vercel.app)
 
-The page calls the API at `https://creative-copilot.up.railway.app`. That address has to answer before the chat box unlocks or an upload can be saved. On Vercel, set `VITE_API_BASE_URL` to that URL **before** the frontend build; Vite bakes it into the bundle. Upload `fixtures/Brand_Guide.pdf` from this repo, then ask the questions below. Use **Ads** to see the seeded rows and their ratios. **View trace** needs a Phoenix host, which this demo does not include.
+The page calls the API at `https://creative-copilot.up.railway.app`. That address has to answer before the chat box unlocks or an upload can be saved. Set `VITE_API_BASE_URL` to that URL on Vercel before the frontend build. When the variable is missing, a page served from `*.vercel.app` uses that Railway URL anyway. Upload `fixtures/Brand_Guide.pdf` from this repo, then ask the questions below. Use **Ads** to see the seeded rows and their ratios. **View trace** needs a Phoenix host, which this demo does not include.
 
 ## Try a conversation
 
