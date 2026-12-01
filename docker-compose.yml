@@ -37,6 +37,7 @@ services:
     env_file:
       - .env
     environment:
+      PORT: "8000"
       DATABASE_URL: postgresql://copilot:copilot@db:5432/copilot
       PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006
       PHOENIX_PROJECT_NAME: creative-copilot

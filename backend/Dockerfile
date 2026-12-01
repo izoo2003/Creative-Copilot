@@ -11,7 +11,8 @@ COPY backend/src ./src
 COPY backend/migrations ./migrations
 RUN uv sync --frozen --no-dev
 
-EXPOSE 8000
+# The public Railway domain targets 8080. Compose sets PORT=8000 so local stays on 8000.
+ENV PORT=8080
+EXPOSE 8080
 
-# Railway sets PORT (often 8080). Local Compose leaves it unset, so the API stays on 8000.
-CMD uv run --frozen --no-dev uvicorn copilot.api.app:app --host 0.0.0.0 --port ${PORT:-8000}
+CMD uv run --frozen --no-dev uvicorn copilot.api.app:app --host 0.0.0.0 --port ${PORT}
