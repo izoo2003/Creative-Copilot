@@ -1,5 +1,8 @@
 """Hybrid search names the file and page, or says the file never mentions it."""
 
+import threading
+from contextlib import nullcontext
+
 import pytest
 
 from copilot.ingestion.embed import TASK_DOCUMENT, TASK_QUERY, embed_texts
@@ -186,10 +189,25 @@ def test_a_question_uses_the_query_task_type() -> None:
     client = _RecordingClient()
 
     vector = embed_query(client, "main rules", dim=2)
+    again = embed_query(client, "main rules", dim=2)
+    embed_query(client, "other rules", dim=2)
 
     assert client.task_type == TASK_QUERY
-    assert client.texts == ["main rules"]
+    assert client.texts == ["other rules"]
+    assert client.calls == 2
     assert vector == [0.25, 0.5]
+    assert again == vector
+
+
+def test_full_text_search_runs_while_the_question_embeds() -> None:
+    barrier = threading.Barrier(2, timeout=2)
+    client = _BarrierClient(barrier)
+
+    result = search_documents(_BarrierConn(barrier), client, "overlap question", dim=2)
+
+    assert client.calls == 1
+    assert result.no_relevant_passages is True
+    assert result.message == LIBRARY_NEVER_MENTIONS
 
 
 def _hit(
@@ -225,8 +243,50 @@ class _RecordingClient:
     def __init__(self) -> None:
         self.task_type: str | None = None
         self.texts: list[str] | None = None
+        self.calls = 0
 
     def embed(self, texts: list[str], *, task_type: str | None = None) -> PoolResult:
+        self.calls += 1
         self.texts = texts
         self.task_type = task_type
+        return PoolResult(value=_Response(), key_index=0, model="embed")
+
+
+class _BarrierConn:
+    def __init__(self, barrier: threading.Barrier) -> None:
+        self.barrier = barrier
+
+    def transaction(self):
+        return nullcontext()
+
+    def cursor(self, row_factory=None):
+        return _BarrierCursor(self)
+
+
+class _BarrierCursor:
+    def __init__(self, conn: _BarrierConn) -> None:
+        self._conn = conn
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
+    def execute(self, sql: str, params) -> None:
+        if "websearch_to_tsquery" in sql:
+            self._conn.barrier.wait()
+
+    def fetchall(self) -> list:
+        return []
+
+
+class _BarrierClient:
+    def __init__(self, barrier: threading.Barrier) -> None:
+        self.barrier = barrier
+        self.calls = 0
+
+    def embed(self, texts: list[str], *, task_type: str | None = None) -> PoolResult:
+        self.calls += 1
+        self.barrier.wait()
         return PoolResult(value=_Response(), key_index=0, model="embed")

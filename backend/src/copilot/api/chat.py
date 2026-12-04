@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from uuid import UUID
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -14,9 +14,11 @@ from copilot.agent.memory import (
     conversation_owned,
     conversation_title,
     create_conversation,
+    delete_conversation,
     list_conversations,
     touch_conversation,
 )
+from copilot.api.visitor import install_visitor_middleware
 from copilot.llm.pool import AllKeysRateLimited
 from copilot.obs.usage import calls_for_traces, conversation_usage
 
@@ -36,6 +38,12 @@ _FAILED = {
     }
 }
 _MESSAGE_LIMIT = 8000
+_CHAT_LIMIT = {
+    "error": {
+        "code": "chat_limit",
+        "message": "Delete one first. Five is the maximum.",
+    }
+}
 
 
 class MessageBody(BaseModel):
@@ -43,16 +51,34 @@ class MessageBody(BaseModel):
 
 
 def register_chat_routes(app: FastAPI) -> None:
+    install_visitor_middleware(app)
+
     @app.post("/api/conversations", status_code=201, response_model=None)
-    def create(request: Request) -> dict:
+    def create(request: Request) -> dict | JSONResponse:
         with request.app.state.pool.connection() as conn:
-            conversation_id = create_conversation(conn, _demo_user(request))
+            conversation_id = create_conversation(conn, _visitor(request))
+        if conversation_id is None:
+            return JSONResponse(status_code=409, content=_CHAT_LIMIT)
         return {"id": conversation_id}
 
     @app.get("/api/conversations", response_model=None)
     def list_user_conversations(request: Request) -> list[dict]:
         with request.app.state.pool.connection() as conn:
-            return list_conversations(conn, _demo_user(request))
+            return list_conversations(conn, _visitor(request))
+
+    @app.delete("/api/conversations/{conversation_id}", status_code=204, response_model=None)
+    def delete(conversation_id: str, request: Request) -> Response:
+        parsed = _parse_id(conversation_id)
+        if parsed is None:
+            return JSONResponse(status_code=404, content=_MISSING)
+        with request.app.state.pool.connection() as conn:
+            deleted = delete_conversation(conn, parsed, _visitor(request))
+        if not deleted:
+            return JSONResponse(status_code=404, content=_MISSING)
+        checkpointer = getattr(request.app.state, "checkpointer", None)
+        if checkpointer is not None:
+            checkpointer.delete_thread(str(parsed))
+        return Response(status_code=204)
 
     @app.post("/api/conversations/{conversation_id}/messages", response_model=None)
     def send_message(conversation_id: str, body: MessageBody, request: Request) -> dict | JSONResponse:
@@ -70,9 +96,9 @@ def register_chat_routes(app: FastAPI) -> None:
                 status_code=400,
                 content={"error": {"code": "message_too_long", "message": "That message is too long."}},
             )
-        user_id = _demo_user(request)
+        visitor = _visitor(request)
         with request.app.state.pool.connection() as conn:
-            owned = touch_conversation(conn, parsed, user_id, conversation_title(text))
+            owned = touch_conversation(conn, parsed, visitor, conversation_title(text))
             if not owned:
                 return JSONResponse(status_code=404, content=_MISSING)
             try:
@@ -83,7 +109,7 @@ def register_chat_routes(app: FastAPI) -> None:
                     request.app.state.settings,
                     str(parsed),
                     text,
-                    user_id,
+                    _demo_user(request),
                     pool=request.app.state.pool,
                 )
             except (AllKeysRateLimited, TimeoutError):
@@ -100,9 +126,8 @@ def register_chat_routes(app: FastAPI) -> None:
         parsed = _parse_id(conversation_id)
         if parsed is None:
             return JSONResponse(status_code=404, content=_MISSING)
-        user_id = _demo_user(request)
         with request.app.state.pool.connection() as conn:
-            if not conversation_owned(conn, parsed, user_id):
+            if not conversation_owned(conn, parsed, _visitor(request)):
                 return JSONResponse(status_code=404, content=_MISSING)
             snapshot = request.app.state.graph.get_state(
                 {"configurable": {"thread_id": str(parsed)}}
@@ -117,9 +142,8 @@ def register_chat_routes(app: FastAPI) -> None:
         parsed = _parse_id(conversation_id)
         if parsed is None:
             return JSONResponse(status_code=404, content=_MISSING)
-        user_id = _demo_user(request)
         with request.app.state.pool.connection() as conn:
-            if not conversation_owned(conn, parsed, user_id):
+            if not conversation_owned(conn, parsed, _visitor(request)):
                 return JSONResponse(status_code=404, content=_MISSING)
             return conversation_usage(conn, str(parsed))
 
@@ -141,6 +165,13 @@ def _client(request: Request):
     client = GeminiClient(request.app.state.settings)
     request.app.state.client = client
     return client
+
+
+def _visitor(request: Request) -> str:
+    visitor = getattr(request.state, "visitor_id", None)
+    if not visitor:
+        raise RuntimeError("visitor cookie was not resolved")
+    return visitor
 
 
 def _demo_user(request: Request) -> str:

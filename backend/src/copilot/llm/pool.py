@@ -126,7 +126,7 @@ class KeyPool:
         transient_failures = 0
         while True:
             try:
-                value = call(self._keys[key_index], model)
+                value = self._without_lock(lambda: call(self._keys[key_index], model))
             except QuotaExceeded as exc:
                 self._cool(key_index, model, exc.retry_after)
                 self._log_cooldown(key_index, model, exc.retry_after)
@@ -137,7 +137,7 @@ class KeyPool:
                     self._log_cooldown(key_index, model, None)
                     return None
                 transient_failures += 1
-                self._sleeper(self._transient_backoff_s)
+                self._without_lock(lambda: self._sleeper(self._transient_backoff_s))
                 continue
             return PoolResult(value=value, key_index=key_index + 1, model=model)
 
@@ -160,7 +160,19 @@ class KeyPool:
             return
         delay = min(pending) - now
         if delay > 0:
-            self._sleeper(delay)
+            self._without_lock(lambda: self._sleeper(delay))
+
+    def _without_lock(self, fn: Callable[[], Any]) -> Any:
+        """The cursor lock must not cover the provider call or a cooldown sleep.
+
+        Chat and retrieval share this pool. Holding the lock for a generation
+        makes the embedding call look as slow as that generation.
+        """
+        self._lock.release()
+        try:
+            return fn()
+        finally:
+            self._lock.acquire()
 
     def _log_served(self, result: PoolResult) -> None:
         logger.info("gemini call served key=%s model=%s", result.key_index, result.model)

@@ -76,7 +76,9 @@ def _citations(answer: str, passages: list[dict]) -> list[dict]:
                 "document_name": passage.get("document_name"),
                 "page_start": passage.get("page_start"),
                 "page_end": passage.get("page_end"),
+                "section_title": passage.get("section_title"),
                 "snippet": text[:_SNIPPET],
+                "text": text,
             }
         )
     return citations

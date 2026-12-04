@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from typing import Any
 
 from copilot.llm.pool import KeyPool, PoolResult, QuotaExceeded, TransientFailure
 
 log = logging.getLogger(__name__)
+
+# A stuck socket used to wait with no limit. 60 seconds is enough for a
+# minimal-thinking reply and still ends a call that will not finish.
+_DEFAULT_TIMEOUT_MS = 60_000
 
 _QUOTA_CODES = {429}
 _TRANSIENT_CODES = {408, 500, 502, 503, 504}
@@ -37,6 +42,7 @@ class GeminiClient:
         if pool is not None and settings is None:
             self._settings = None
             self._pool = pool
+            self._sdk_clients: dict[int, Any] = {}
             return
         if settings is None:
             from copilot.config import get_settings
@@ -101,6 +107,7 @@ class GeminiClient:
                 output_tokens=output_tokens,
                 latency_ms=int((time.perf_counter() - started) * 1000),
                 settings=self._settings,
+                defer=True,
             )
         except Exception:
             log.exception("llm usage was not saved")
@@ -122,10 +129,30 @@ class GeminiClient:
         client = self._sdk_clients.get(slot)
         if client is None:
             from google import genai
+            from google.genai import types
 
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(timeout=self._timeout_ms()),
+            )
             self._sdk_clients[slot] = client
         return client
+
+    def warm(self) -> None:
+        """Open the HTTP connection before the first user message."""
+
+        def run() -> None:
+            try:
+                self.embed(["."], task_type="RETRIEVAL_QUERY")
+            except Exception:
+                log.info("gemini connection warmup did not finish")
+
+        threading.Thread(target=run, name="gemini-warmup", daemon=True).start()
+
+    def _timeout_ms(self) -> int:
+        if self._settings is None:
+            return _DEFAULT_TIMEOUT_MS
+        return int(self._settings.llm_timeout_s * 1000)
 
     def _pool_keys(self) -> list[str]:
         if self._settings is None:
@@ -143,6 +170,7 @@ class GeminiClient:
 
         kwargs: dict[str, Any] = {
             "temperature": self._temperature(temperature),
+            "max_output_tokens": self._max_output_tokens(),
         }
         if system_instruction is not None:
             kwargs["system_instruction"] = system_instruction
@@ -163,6 +191,11 @@ class GeminiClient:
         if task_type is None:
             return types.EmbedContentConfig(output_dimensionality=dim)
         return types.EmbedContentConfig(output_dimensionality=dim, task_type=task_type)
+
+    def _max_output_tokens(self) -> int:
+        if self._settings is None:
+            return 2048
+        return self._settings.llm_max_output_tokens
 
     def _temperature(self, override: float | None) -> float:
         if override is not None:

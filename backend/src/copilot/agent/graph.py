@@ -16,7 +16,7 @@ from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
 from copilot.agent.memory import list_ready_documents
-from copilot.agent.model import message_from_turn, read_model_turn, to_contents
+from copilot.agent.model import message_from_turn, messages_for_model, read_model_turn, to_contents
 from copilot.agent.prompts import STEP_LIMIT, build_system_instruction, citation_feedback
 from copilot.agent.tools import (
     execute_tool,
@@ -104,7 +104,12 @@ def agent(state: AgentState, config: RunnableConfig) -> dict:
         max_rounds = int(configurable.get("max_rounds", 5))
         allow_tools = state.get("tool_rounds", 0) < max_rounds and not state.get("citation_feedback")
         try:
-            turn = _call_model(configurable["client"], state, allow_tools=allow_tools)
+            turn = _call_model(
+                configurable["client"],
+                state,
+                allow_tools=allow_tools,
+                history_turns=_history_turns(configurable.get("settings")),
+            )
         except Exception:
             if allow_tools:
                 raise
@@ -166,7 +171,7 @@ def _run_tools(state: AgentState, config: RunnableConfig) -> dict:
                     "period": payload.get("period"),
                 }
             steps.append(_ad_step(args, payload))
-            content = tool_json(payload)
+            content = tool_json({key: value for key, value in payload.items() if key != "sql"})
         elif name == "search_documents":
             numbered = renumber_passages(payload.get("passages") or [], len(passages) + 1)
             passages.extend(numbered)
@@ -418,8 +423,17 @@ def _stamped(last, answer: str, turn: dict) -> AIMessage:
     return AIMessage(content=answer, additional_kwargs=extra)
 
 
-def _call_model(client, state: AgentState, *, allow_tools: bool):
-    contents = to_contents(state.get("messages") or [])
+def _history_turns(settings) -> int:
+    value = getattr(settings, "agent_history_turns", 4)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return 4
+    return value
+
+
+def _call_model(client, state: AgentState, *, allow_tools: bool, history_turns: int = 4):
+    contents = to_contents(
+        messages_for_model(state.get("messages") or [], history_turns=history_turns)
+    )
     if not contents:
         from google.genai import types
 

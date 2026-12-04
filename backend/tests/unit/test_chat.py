@@ -10,10 +10,11 @@ from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import MemorySaver
 
 from copilot.agent.graph import compile_graph, run_turn
-from copilot.agent.memory import conversation_title
+from copilot.agent.memory import CHAT_LIMIT, conversation_title, create_conversation, delete_conversation
 from copilot.agent.prompts import QUERY_TOOL, SEARCH_TOOL, STEP_LIMIT
 from copilot.agent.verify import review_answer
 from copilot.api.chat import register_chat_routes
+from copilot.api.visitor import COOKIE_NAME, read_visitor, sign_visitor
 from copilot.llm.pool import PoolResult
 
 _IDS = ["AD-0001", "AD-0002", "AD-0003", "AD-0004", "AD-0005"]
@@ -100,6 +101,7 @@ def test_unknown_citation_is_removed_and_a_real_one_stays() -> None:
                 "document_name": "guide.txt",
                 "page_start": 1,
                 "page_end": 3,
+                "section_title": "Voice",
                 "text": "Write in a calm voice.",
             }
         ],
@@ -112,6 +114,8 @@ def test_unknown_citation_is_removed_and_a_real_one_stays() -> None:
     assert review.citations[0]["document_name"] == "guide.txt"
     assert review.citations[0]["page_end"] == 3
     assert review.citations[0]["snippet"] == "Write in a calm voice."
+    assert review.citations[0]["text"] == "Write in a calm voice."
+    assert review.citations[0]["section_title"] == "Voice"
     assert review.unmatched_numbers == ["999"]
 
 
@@ -162,6 +166,178 @@ def test_a_blank_message_is_rejected() -> None:
     assert empty.status_code == 400
     assert empty.json()["error"]["code"] == "empty_message"
     assert missing.status_code == 404
+
+
+def test_delete_conversation_removes_only_the_owners_row() -> None:
+    from uuid import UUID
+
+    kept = _Conn(row=("id",))
+    missing = _Conn(row=None)
+    conversation_id = UUID("00000000-0000-0000-0000-000000000001")
+
+    assert delete_conversation(kept, conversation_id, "demo") is True
+    assert delete_conversation(missing, conversation_id, "other") is False
+    assert "DELETE FROM conversations" in kept.sql
+    assert "user_id = %(user_id)s" in kept.sql
+    assert kept.params == {"id": conversation_id, "user_id": "demo"}
+
+
+def test_deleting_a_conversation_clears_its_checkpoint(monkeypatch) -> None:
+    seen: dict[str, str] = {}
+
+    def _delete(conn, conversation_id, user_id):
+        seen["user"] = user_id
+        seen["id"] = str(conversation_id)
+        return True
+
+    monkeypatch.setattr("copilot.api.chat.delete_conversation", _delete)
+
+    class _Saver:
+        def delete_thread(self, thread_id: str) -> None:
+            seen["thread"] = thread_id
+
+    app = FastAPI()
+    register_chat_routes(app)
+    app.state.pool = _Pool()
+    app.state.checkpointer = _Saver()
+    app.state.settings = _visitor_settings()
+
+    response = TestClient(app).delete(
+        "/api/conversations/00000000-0000-0000-0000-000000000001",
+        cookies=_visitor_cookie(),
+    )
+
+    assert response.status_code == 204
+    assert seen["user"] == _VISITOR
+    assert seen["id"] == "00000000-0000-0000-0000-000000000001"
+    assert seen["thread"] == seen["id"]
+
+
+def test_deleting_a_missing_conversation_leaves_the_checkpoint(monkeypatch) -> None:
+    monkeypatch.setattr("copilot.api.chat.delete_conversation", lambda *args: False)
+    called: list[str] = []
+
+    class _Saver:
+        def delete_thread(self, thread_id: str) -> None:
+            called.append(thread_id)
+
+    app = FastAPI()
+    register_chat_routes(app)
+    app.state.pool = _Pool()
+    app.state.checkpointer = _Saver()
+    client = TestClient(app)
+
+    missing = client.delete("/api/conversations/00000000-0000-0000-0000-000000000001")
+    bad = client.delete("/api/conversations/not-an-id")
+
+    assert missing.status_code == 404
+    assert bad.status_code == 404
+    assert called == []
+
+
+def test_a_signed_cookie_round_trips_and_a_forged_one_does_not() -> None:
+    token = sign_visitor(_VISITOR, _VISITOR_SECRET)
+    assert read_visitor(token, _VISITOR_SECRET) == _VISITOR
+    forged = token[:-1] + ("a" if token[-1] != "a" else "b")
+    assert read_visitor(forged, _VISITOR_SECRET) is None
+    assert read_visitor(token, "other-secret") is None
+
+
+def test_a_second_visitor_cannot_open_the_first_chat(monkeypatch) -> None:
+    owner = _VISITOR
+
+    def _owned(conn, conversation_id, user_id):
+        return str(conversation_id) == "00000000-0000-0000-0000-000000000001" and user_id == owner
+
+    monkeypatch.setattr("copilot.api.chat.conversation_owned", _owned)
+    app = FastAPI()
+    register_chat_routes(app)
+    app.state.pool = _Pool()
+    app.state.settings = _visitor_settings()
+    app.state.graph = SimpleNamespace(get_state=lambda config: SimpleNamespace(values={"messages": []}))
+    client = TestClient(app)
+    path = "/api/conversations/00000000-0000-0000-0000-000000000001/messages"
+
+    own = client.get(path, cookies=_visitor_cookie())
+    other = client.get(path, cookies=_visitor_cookie("22222222-2222-2222-2222-222222222222"))
+
+    assert own.status_code == 200
+    assert other.status_code == 404
+
+
+def test_a_tampered_cookie_is_replaced(monkeypatch) -> None:
+    monkeypatch.setattr("copilot.api.chat.list_conversations", lambda conn, user_id: [])
+    app = FastAPI()
+    register_chat_routes(app)
+    app.state.pool = _Pool()
+    app.state.settings = _visitor_settings()
+    client = TestClient(app)
+
+    response = client.get(
+        "/api/conversations",
+        cookies={COOKIE_NAME: f"{_VISITOR}.deadbeef"},
+    )
+
+    minted = response.cookies.get(COOKIE_NAME)
+    assert response.status_code == 200
+    assert read_visitor(minted, _VISITOR_SECRET) not in {None, _VISITOR}
+
+
+def test_the_sixth_chat_is_refused(monkeypatch) -> None:
+    monkeypatch.setattr("copilot.api.chat.create_conversation", lambda conn, user_id: None)
+    app = FastAPI()
+    register_chat_routes(app)
+    app.state.pool = _Pool()
+    app.state.settings = _visitor_settings()
+
+    response = TestClient(app).post("/api/conversations", cookies=_visitor_cookie())
+
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "Delete one first. Five is the maximum."
+
+
+def test_create_stops_at_five_chats_for_one_visitor() -> None:
+    full = _CountingConn(CHAT_LIMIT)
+    room = _CountingConn(CHAT_LIMIT - 1)
+
+    assert create_conversation(full, _VISITOR) is None
+    assert len(full.statements) == 1
+    assert create_conversation(room, _VISITOR) == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    assert len(room.statements) == 2
+
+
+def test_older_turns_keep_the_answer_and_drop_the_tool_payload() -> None:
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from copilot.agent.model import messages_for_model, to_contents
+
+    bulky = "CHUNK " * 400
+    thought = "thinking " * 80
+    messages = [
+        HumanMessage(content="What are the rules?"),
+        AIMessage(
+            content="",
+            tool_calls=[{"id": "1", "name": "search_documents", "args": {"query": "rules"}}],
+        ),
+        ToolMessage(content=bulky, tool_call_id="1", name="search_documents"),
+        AIMessage(
+            content="Speak plainly [C1].",
+            additional_kwargs={"model_parts": [{"text": thought, "thought": True}]},
+        ),
+        HumanMessage(content="What colour is the ink?"),
+        AIMessage(content="The ink is #1B3A4B."),
+        HumanMessage(content="And the voice?"),
+        ToolMessage(content="[C2] guide page 2\nSpeak plainly.", tool_call_id="2", name="search_documents"),
+    ]
+    kept = messages_for_model(messages, history_turns=1)
+    blob = "\n".join(str(part) for content in to_contents(kept) for part in content.parts)
+
+    assert bulky not in blob
+    assert thought not in blob
+    assert "Speak plainly [C1]." not in blob
+    assert "The ink is #1B3A4B." in blob
+    assert "[C2] guide page 2" in blob
+    assert "And the voice?" in blob
 
 
 def test_a_function_call_keeps_its_thought_signature() -> None:
@@ -392,3 +568,79 @@ def _text(text: str) -> _Response:
 
 def _calls(*calls: _Call) -> _Response:
     return _Response(calls=list(calls))
+
+
+_VISITOR_SECRET = "test-visitor-secret"
+_VISITOR = "11111111-1111-1111-1111-111111111111"
+
+
+def _visitor_settings() -> SimpleNamespace:
+    return SimpleNamespace(demo_user_id="demo", visitor_cookie_secret=_VISITOR_SECRET)
+
+
+def _visitor_cookie(visitor_id: str = _VISITOR) -> dict[str, str]:
+    return {COOKIE_NAME: sign_visitor(visitor_id, _VISITOR_SECRET)}
+
+
+class _Pool:
+    def connection(self):
+        return self
+
+    def __enter__(self):
+        return object()
+
+    def __exit__(self, *args):
+        return False
+
+
+class _Conn:
+    def __init__(self, row) -> None:
+        self.row = row
+        self.sql = ""
+        self.params: dict = {}
+
+    def transaction(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, sql, params):
+        self.sql = sql
+        self.params = params
+        return self
+
+    def fetchone(self):
+        return self.row
+
+
+class _CountingConn:
+    def __init__(self, count: int) -> None:
+        self.count = count
+        self.statements: list[str] = []
+
+    def transaction(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, sql, params):
+        self.statements.append(sql)
+        if "count(*)" in sql:
+            return _Row((self.count,))
+        return _Row(("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",))
+
+
+class _Row:
+    def __init__(self, row) -> None:
+        self.row = row
+
+    def fetchone(self):
+        return self.row

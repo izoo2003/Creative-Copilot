@@ -3,8 +3,9 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { ApiError, sendMessage, traceUrl, type Citation, type Evidence, type ModelCall, type Usage } from "./api";
-import { CitationChip } from "./CitationChip";
+import { Citations } from "./CitationChip";
 import { EvidencePanel } from "./Evidence";
+import { AttachButton, onComposerDrop, UploadStatus, Uploads, useUploads } from "./UploadPanel";
 
 export type UiMessage = {
   role: "user" | "assistant";
@@ -29,15 +30,15 @@ export function Chat({
 }: {
   conversationId: string | null;
   messages: UiMessage[];
-  onMessages: (messages: UiMessage[]) => void;
+  onMessages: (conversationId: string, messages: UiMessage[]) => void;
 }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const chat = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+    chat.current?.scrollIntoView({ block: "end" });
   }, [messages, sending]);
 
   async function submit(event?: FormEvent) {
@@ -48,10 +49,10 @@ export function Chat({
     setBanner(null);
     setSending(true);
     const next = [...messages, { role: "user" as const, content: text }];
-    onMessages(next);
+    onMessages(conversationId, next);
     try {
       const reply = await sendMessage(conversationId, text);
-      onMessages([
+      onMessages(conversationId, [
         ...next,
         {
           role: "assistant",
@@ -79,10 +80,18 @@ export function Chat({
   }
 
   return (
-    <section className="chat" aria-label="Chat">
+    <Uploads conversationId={conversationId}>
+    <section className="chat" aria-label="Chat" ref={chat}>
       <div className="thread">
         {messages.length === 0 ? (
-          <p className="muted">Ask about the brand guide or the ads.</p>
+          <div className="empty-thread">
+            <p>{conversationId ? "Nothing in this chat yet." : "No chat yet."}</p>
+            <p className="muted">
+              {conversationId
+                ? "Ask about the brand guide or the ads, or attach a file."
+                : "Use New chat, then ask about the brand guide or the ads."}
+            </p>
+          </div>
         ) : null}
         {messages.map((message, index) => (
           <article key={index} className={`bubble bubble-${message.role}`}>
@@ -97,14 +106,53 @@ export function Chat({
           </article>
         ))}
         {sending ? <p className="muted">Working on an answer…</p> : null}
-        <div ref={end} />
       </div>
       {banner ? (
         <p className="banner" role="alert">
           {banner}
         </p>
       ) : null}
-      <form className="composer" onSubmit={(event) => void submit(event)}>
+      <Composer
+        draft={draft}
+        sending={sending}
+        conversationId={conversationId}
+        onDraft={setDraft}
+        onKeyDown={onKeyDown}
+        onSubmit={(event) => void submit(event)}
+      />
+    </section>
+    </Uploads>
+  );
+}
+
+function Composer({
+  draft,
+  sending,
+  conversationId,
+  onDraft,
+  onKeyDown,
+  onSubmit,
+}: {
+  draft: string;
+  sending: boolean;
+  conversationId: string | null;
+  onDraft: (value: string) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onSubmit: (event: FormEvent) => void;
+}) {
+  const { send } = useUploads();
+  const locked = !conversationId || sending;
+
+  return (
+    <form
+      className="composer"
+      onSubmit={onSubmit}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => onComposerDrop(event, send)}
+    >
+      <UploadStatus />
+      <div className="composer-bar">
+        <AttachButton disabled={!conversationId} />
         <label className="sr" htmlFor="chat-input">
           Message
         </label>
@@ -113,15 +161,15 @@ export function Chat({
           rows={3}
           value={draft}
           placeholder="Ask a question"
-          disabled={!conversationId || sending}
-          onChange={(event) => setDraft(event.target.value)}
+          disabled={locked}
+          onChange={(event) => onDraft(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        <button type="submit" disabled={!conversationId || sending || !draft.trim()}>
+        <button type="submit" disabled={locked || !draft.trim()}>
           Send
         </button>
-      </form>
-    </section>
+      </div>
+    </form>
   );
 }
 
@@ -141,13 +189,7 @@ function AnswerMeta({ message, openEvidence }: { message: UiMessage; openEvidenc
   if (!tools.length && !citations.length && !message.trace_id && !usage && !hasEvidence) return null;
   return (
     <div className="meta">
-      {citations.length ? (
-        <div className="chips">
-          {citations.map((citation) => (
-            <CitationChip key={citation.cite_id} citation={citation} />
-          ))}
-        </div>
-      ) : null}
+      {citations.length ? <Citations citations={citations} /> : null}
       {tools.length ? (
         <div className="chips">
           {tools.map((tool) => (

@@ -7,6 +7,10 @@
 
 * { box-sizing: border-box; }
 
+html, body, #root {
+  min-height: 100%;
+}
+
 body {
   margin: 0;
 }
@@ -32,26 +36,115 @@ button {
 
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 
+:where(button, a, textarea, summary, input:not(.sr)):focus-visible {
+  outline: 2px solid #1b3a4b;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #fffdf8;
+}
+
 .shell {
   display: grid;
-  grid-template-columns: 300px 1fr;
-  min-height: 100vh;
+  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.shell-grow {
+  height: auto;
+  min-height: 100dvh;
+  overflow: visible;
+  grid-template-rows: minmax(100dvh, auto);
 }
 
 .panel, .chat-column {
   padding: 1.25rem;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 .panel {
+  display: flex;
+  flex-direction: column;
   border-right: 1px solid #d9cfc2;
   background: #fffdf8;
+}
+
+.shell-grow .panel,
+.shell-grow .chat-column {
+  height: auto;
+  min-height: auto;
+  overflow: visible;
+}
+
+.shell-grow .chat-column {
+  min-height: 100dvh;
+}
+
+.shell-grow .chat-rail {
+  position: sticky;
+  top: 0;
+}
+
+.chat-list-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.chat-list-head button {
+  padding: 0.35rem 0.65rem;
+}
+
+.chat-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.8rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  overflow: auto;
+  min-height: 0;
+}
+
+.chat-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.chat-row, .chat-delete, .attach {
+  background: transparent;
+  color: #1b3a4b;
+  border: 1px solid #b7aa9b;
+}
+
+.chat-row {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.chat-row-on {
+  background: #1b3a4b;
+  color: #f4efe6;
+  border-color: #1b3a4b;
+}
+
+.chat-delete, .attach {
+  padding: 0.35rem 0.55rem;
 }
 
 .chat-column {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 100vh;
 }
 
 .topbar {
@@ -85,6 +178,58 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   flex-direction: column;
 }
 
+.ads-find {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-bottom: 0.45rem;
+}
+
+.ads-find label { font-weight: 650; }
+
+.ads-find input {
+  flex: 1 1 12rem;
+  width: auto;
+  max-width: 22rem;
+  border: 1px solid #b7aa9b;
+  border-radius: 6px;
+  padding: 0.55rem 0.7rem;
+  background: #fffdf8;
+}
+
+.ads-find p { margin: 0; }
+
+.ads-status {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.9rem;
+  background: #fffdf8;
+  border: 1px solid #d9cfc2;
+  border-radius: 8px;
+}
+
+.ads-status p {
+  margin: 0;
+  font-weight: 650;
+}
+
+.ads-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.ads-bars span {
+  display: block;
+  height: 0.7rem;
+  border-radius: 6px;
+  background: #efe6d8;
+}
+
 .ads-table {
   flex: 1;
   overflow: auto;
@@ -111,14 +256,41 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .ads-table th {
   position: sticky;
   top: 0;
+  z-index: 2;
   background: #fffdf8;
 }
+
+.ads-table .col-name {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #fffdf8;
+  border-right: 1px solid #d9cfc2;
+}
+
+.ads-table th.col-name { z-index: 3; }
+
+.ads-table .col-wrap {
+  white-space: normal;
+  min-width: 9rem;
+  max-width: 16rem;
+}
+
+.ads-table .col-num { text-align: right; }
+
+.ads-table tbody tr:hover td { background: #f4efe6; }
 
 .chat {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+
+.shell-grow .chat {
+  flex: 1 0 auto;
+  min-height: auto;
+  overflow: visible;
 }
 
 .thread {
@@ -128,6 +300,29 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   flex-direction: column;
   gap: 0.75rem;
   padding: 0.5rem 0 1rem;
+}
+
+.empty-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.empty-thread p { margin: 0; }
+
+.empty-thread p:first-child { font-weight: 650; }
+
+.shell-grow .thread {
+  flex: 1 0 auto;
+  overflow: visible;
+}
+
+.shell-grow .composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: #f4efe6;
+  padding-bottom: 0.25rem;
 }
 
 .bubble {
@@ -165,10 +360,38 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 
 .composer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.composer-bar {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0.5rem;
   align-items: end;
+}
+
+.file-chips {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-height: 7rem;
+  overflow: auto;
+}
+
+.file-chips li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  padding: 0.15rem 0.45rem 0.15rem 0.65rem;
+  border: 1px solid #d9cfc2;
+  border-radius: 999px;
+  background: #fffdf8;
 }
 
 textarea {
@@ -207,6 +430,14 @@ textarea {
 
 .filename { word-break: break-word; }
 
+.file-chips .filename {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: normal;
+}
+
 .badge {
   display: inline-block;
   width: fit-content;
@@ -240,6 +471,13 @@ textarea {
   border-radius: 999px;
   background: #e7d3c4;
   font-size: 0.82rem;
+}
+
+button.chip { color: #1b3a4b; }
+
+button.chip-on {
+  background: #1b3a4b;
+  color: #f4efe6;
 }
 
 .tag { background: #efe6d8; }
@@ -309,7 +547,24 @@ textarea {
 }
 
 @media (max-width: 800px) {
-  .shell { grid-template-columns: 1fr; }
-  .panel { border-right: 0; border-bottom: 1px solid #d9cfc2; }
-  .chat-column { min-height: auto; }
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .shell-grow {
+    grid-template-rows: auto auto;
+  }
+  .panel {
+    height: auto;
+    max-height: 40vh;
+    border-right: 0;
+    border-bottom: 1px solid #d9cfc2;
+  }
+  .shell-grow .panel {
+    max-height: none;
+  }
+  .shell-grow .chat-rail {
+    position: static;
+  }
+  .chat-column { height: auto; }
 }

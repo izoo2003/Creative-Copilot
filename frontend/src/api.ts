@@ -147,11 +147,27 @@ export async function uploadFile(
   );
 }
 
+export type Conversation = {
+  id: string;
+  title: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export async function listConversations(): Promise<Conversation[]> {
+  return readJson(await fetch(apiUrl("/api/conversations")));
+}
+
 export async function createConversation(): Promise<string> {
   const created: { id: string } = await readJson(
     await fetch(apiUrl("/api/conversations"), { method: "POST" }),
   );
   return created.id;
+}
+
+export async function deleteConversation(conversationId: string): Promise<void> {
+  const response = await fetch(apiUrl(`/api/conversations/${conversationId}`), { method: "DELETE" });
+  if (!response.ok) await readJson(response);
 }
 
 export async function getMessages(conversationId: string): Promise<HistoryMessage[]> {

@@ -78,7 +78,6 @@ function AdStep({ step }: { step: EvidenceStep }) {
       <h3>Ad data</h3>
       {period ? <p>{period}</p> : null}
       {step.error ? <p>{step.error}</p> : null}
-      {step.sql ? <pre>{step.sql}</pre> : null}
       {rows.length ? (
         <div className="table-wrap">
           <table>

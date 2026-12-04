@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
+from threading import Lock
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +17,9 @@ from opentelemetry import trace
 from copilot.llm.pricing import cost_usd
 
 log = logging.getLogger(__name__)
+
+_writer = ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm-usage")
+_pending_lock = Lock()
 
 _INSERT = """
 INSERT INTO llm_usage (
@@ -66,6 +71,8 @@ class _CallContext:
     document_id: str | None
     node: str
     cost: _CostBox
+    pending: list = field(default_factory=list)
+    owns_pending: bool = True
 
 
 _current: ContextVar[_CallContext | None] = ContextVar("copilot_llm_call", default=None)
@@ -92,6 +99,8 @@ def usage_scope(
             document_id=document_id if document_id is not None else parent.document_id,
             node=node,
             cost=parent.cost,
+            pending=parent.pending,
+            owns_pending=False,
         )
     else:
         context = _CallContext(
@@ -105,6 +114,8 @@ def usage_scope(
     try:
         yield context
     finally:
+        if context.owns_pending:
+            _drain(context.pending)
         _current.reset(token)
 
 
@@ -123,8 +134,13 @@ def record_model_call(
     output_tokens: int,
     latency_ms: int,
     settings,
+    defer: bool = False,
 ) -> Decimal:
-    """Price the call, add it to the turn, and insert a row when a pool is in scope."""
+    """Price the call, add it to the turn, and insert a row when a pool is in scope.
+
+    ``defer`` writes the row on a side thread so the next retrieval step does not
+    wait on Postgres. The usage scope flushes those rows before it ends.
+    """
     cost = cost_usd(
         model,
         kind=kind,
@@ -138,6 +154,17 @@ def record_model_call(
         return cost
     context.cost.value += cost
     if context.pool is None:
+        return cost
+    if defer:
+        _schedule(
+            context,
+            kind=kind,
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            latency_ms=latency_ms,
+            cost=cost,
+        )
         return cost
     try:
         _insert(context, kind=kind, model=model, input_tokens=input_tokens, output_tokens=output_tokens, latency_ms=latency_ms, cost=cost)
@@ -207,15 +234,67 @@ def _stamp_span(cost: Decimal) -> None:
     current.set_attribute("cost_usd", float(cost))
 
 
-def _insert(context: _CallContext, *, kind: str, model: str, input_tokens: int, output_tokens: int, latency_ms: int, cost: Decimal) -> None:
+def _schedule(
+    context: _CallContext,
+    *,
+    kind: str,
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    latency_ms: int,
+    cost: Decimal,
+) -> None:
     from copilot.obs.spans import trace_id_hex
+
+    trace_id = trace_id_hex()
+    future = _writer.submit(
+        _insert,
+        context,
+        kind=kind,
+        model=model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        latency_ms=latency_ms,
+        cost=cost,
+        trace_id=trace_id,
+    )
+    with _pending_lock:
+        context.pending.append(future)
+
+
+def _drain(pending: list) -> None:
+    with _pending_lock:
+        futures = list(pending)
+        pending.clear()
+    for future in futures:
+        try:
+            future.result()
+        except Exception:
+            log.exception("llm usage was not saved")
+
+
+def _insert(
+    context: _CallContext,
+    *,
+    kind: str,
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    latency_ms: int,
+    cost: Decimal,
+    trace_id: str | None = None,
+) -> None:
+    if trace_id is None:
+        from copilot.obs.spans import trace_id_hex
+
+        trace_id = trace_id_hex()
 
     with context.pool.connection() as conn:
         with conn.transaction():
             conn.execute(
                 _INSERT,
                 {
-                    "trace_id": trace_id_hex(),
+                    "trace_id": trace_id,
                     "conversation_id": context.conversation_id,
                     "document_id": _uuid_or_none(context.document_id),
                     "node": context.node,

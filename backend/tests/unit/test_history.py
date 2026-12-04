@@ -112,6 +112,8 @@ def test_ad_and_search_steps_survive_onto_the_message(monkeypatch) -> None:
     assert steps[0]["tool"] == "query_ad_data"
     assert steps[0]["rows"][0]["ad_id"] == "AD-0001"
     assert steps[0]["sql"] == "SELECT 1"
+    assert "SELECT" not in update["messages"][0].content
+    assert "AD-0001" in update["messages"][0].content
     assert steps[1]["tool"] == "search_documents"
     assert steps[1]["query"] == "main rules"
     assert steps[1]["passages"][0]["document_name"] == "Brand_Guide.pdf"

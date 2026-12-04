@@ -27,8 +27,10 @@ class Settings(BaseSettings):
     llm_model: str = "gemini-3.5-flash-lite"
     llm_fallback_model_1: str = "gemini-3.1-flash-lite"
     llm_fallback_model_2: str = "gemini-3.6-flash"
-    llm_thinking_level: str = "LOW"
+    llm_thinking_level: str = "MINIMAL"
     llm_temperature: float = 0.1
+    llm_timeout_s: float = 60
+    llm_max_output_tokens: int = 2048
 
     embedding_model: str = "gemini-embedding-001"
     embedding_dim: int = 768
@@ -37,6 +39,7 @@ class Settings(BaseSettings):
     postgres_port: int = 5432
 
     demo_user_id: str = "demo"
+    visitor_cookie_secret: SecretStr = SecretStr("")
     max_upload_mb: int = 20
     job_poll_interval_s: float = 1.5
     job_max_attempts: int = 3
@@ -50,6 +53,7 @@ class Settings(BaseSettings):
     retrieval_rrf_k: int = 60
     retrieval_min_similarity: float = 0.55
     agent_max_tool_rounds: int = 5
+    agent_history_turns: int = 4
     price_input_per_m: float = 0.0
     price_output_per_m: float = 0.0
     price_embed_per_m: float = 0.0
@@ -101,6 +105,13 @@ class Settings(BaseSettings):
             raise ValueError("demo user id is empty")
         return text
 
+    @field_validator("visitor_cookie_secret")
+    @classmethod
+    def visitor_secret_is_present(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("visitor cookie secret is empty")
+        return value
+
     @field_validator(
         "max_upload_mb",
         "job_max_attempts",
@@ -112,6 +123,8 @@ class Settings(BaseSettings):
         "retrieval_final_k",
         "retrieval_rrf_k",
         "agent_max_tool_rounds",
+        "agent_history_turns",
+        "llm_max_output_tokens",
         "postgres_port",
     )
     @classmethod
@@ -125,6 +138,13 @@ class Settings(BaseSettings):
     def interval_is_positive(cls, value: float) -> float:
         if value <= 0:
             raise ValueError("poll interval must be greater than 0")
+        return value
+
+    @field_validator("llm_timeout_s")
+    @classmethod
+    def timeout_is_long_enough(cls, value: float) -> float:
+        if value < 10:
+            raise ValueError("Gemini timeout must be at least 10 seconds")
         return value
 
     @field_validator("chunk_overlap_tokens")

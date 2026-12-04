@@ -67,6 +67,7 @@ async def lifespan(app: FastAPI):
         app.state.settings = settings
         app.state.pool = pool
         app.state.client = GeminiClient(settings)
+        app.state.client.warm()
         from copilot.obs.tracing import setup_tracing
 
         setup_tracing(settings)

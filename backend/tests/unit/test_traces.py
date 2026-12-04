@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from contextlib import contextmanager, nullcontext
 from decimal import Decimal
 from types import SimpleNamespace
@@ -197,6 +199,44 @@ def test_search_records_the_score_and_abstention(monkeypatch, recorded) -> None:
     assert found.attributes["search.query"] == "discounts"
     assert found.attributes["search.abstained"] is True
     assert found.attributes["search.best_vector_score"] == pytest.approx(0.2)
+
+
+def test_a_deferred_usage_row_does_not_block_the_caller() -> None:
+    started = threading.Event()
+    finished = threading.Event()
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def transaction(self):
+            return self
+
+        def execute(self, sql, params) -> None:
+            started.set()
+            time.sleep(0.3)
+            finished.set()
+
+    class Pool:
+        def connection(self):
+            return Conn()
+
+    with usage_scope(pool=Pool(), conversation_id="conv-defer", document_id=None, node="agent"):
+        record_model_call(
+            kind="embed",
+            model="gemini-embedding-001",
+            input_tokens=8,
+            output_tokens=0,
+            latency_ms=20,
+            settings=None,
+            defer=True,
+        )
+        assert started.wait(1)
+        assert not finished.is_set()
+    assert finished.is_set()
 
 
 def test_the_usage_route_reads_the_total() -> None:

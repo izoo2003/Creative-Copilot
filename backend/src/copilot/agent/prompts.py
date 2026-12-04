@@ -3,22 +3,15 @@
 from __future__ import annotations
 
 QUERY_TOOL = (
-    "Use for numbers, rankings, and ad performance: return on spend, click-through "
-    "rate, cost per purchase, conversion rate, spend, revenue, purchases, clicks, "
-    "and impressions. The database computes the figures. Do not calculate them. "
-    "For a follow-up such as \"of those five\" or \"those ads\", pass ad_ids from "
-    "the previous ad result in the system instruction. Never invent ad ids. "
-    "Call this together with search_documents when the question compares ads "
-    "with an uploaded file."
+    "Ad metrics and rankings. The database computes the figures. "
+    "For a follow-up such as \"of those\", pass the ad_ids from the system instruction. "
+    "Call this together with search_documents when the question also needs an uploaded file."
 )
 
 SEARCH_TOOL = (
-    "Use for questions about an uploaded file: a brand guide, brief, notes, or "
-    "what a document says. Cite each document claim with the [C#] id from the "
-    "tool result. The result names the file and the page. If the tool says the "
-    "file never mentions the topic, say so and cite nothing. Do not fill gaps "
-    "from general knowledge. Call this together with query_ad_data when the "
-    "question compares ads with an uploaded file."
+    "What an uploaded file says. Cite claims with the [C#] ids in the result. "
+    "If it never mentions the topic, say so and cite nothing. "
+    "Call this together with query_ad_data when the question also needs ad numbers."
 )
 
 STEP_LIMIT = "I couldn't finish that within the allowed steps."

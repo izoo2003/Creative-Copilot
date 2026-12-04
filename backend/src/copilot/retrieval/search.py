@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import contextvars
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
+from weakref import WeakKeyDictionary
 
 import psycopg
 from psycopg.rows import dict_row
@@ -19,6 +23,10 @@ FILE_NEVER_MENTIONS = "This file never mentions that."
 LIBRARY_NEVER_MENTIONS = "These files never mention that."
 NOT_HERE = "That upload is not here."
 NOT_READY = "That upload is not ready."
+
+_QUERY_CACHE_MAX = 128
+_query_caches: WeakKeyDictionary = WeakKeyDictionary()
+_query_cache_lock = threading.Lock()
 
 _COLUMNS = """\
     c.id,
@@ -158,9 +166,26 @@ def decide_search(
 
 
 def embed_query(client: GeminiClient, text: str, *, dim: int) -> list[float]:
-    """Embed one question with the retrieval-query task type."""
+    """Embed one question with the retrieval-query task type.
+
+    The same question and dimension reuse the previous vector. Gemini returns
+    the same embedding for that pair, and a second round trip is wasted time.
+    """
+    cache = _cache_for(client)
+    key = (text, dim)
+    with _query_cache_lock:
+        cached = cache.get(key)
+        if cached is not None:
+            cache.move_to_end(key)
+            return list(cached)
     result = client.embed([text], task_type=TASK_QUERY)
-    return read_embeddings(result.value, count=1, dim=dim)[0]
+    vector = read_embeddings(result.value, count=1, dim=dim)[0]
+    with _query_cache_lock:
+        cache[key] = tuple(vector)
+        cache.move_to_end(key)
+        while len(cache) > _QUERY_CACHE_MAX:
+            cache.popitem(last=False)
+    return vector
 
 
 def search_documents(
@@ -195,10 +220,11 @@ def search_documents(
         if message is not None:
             return SearchResult([], False, message, None)
 
-    embedding = embed_query(client, question, dim=dim)
+    embedding, fts_hits = _embed_while_searching_terms(
+        conn, client, question, owner, ids, top_k_fts, dim
+    )
     with conn.transaction():
         vector_hits = _vector_hits(conn, embedding, owner, ids, top_k_vector)
-        fts_hits = _fts_hits(conn, question, owner, ids, top_k_fts)
     return decide_search(
         vector_hits,
         fts_hits,
@@ -289,6 +315,60 @@ def _passage(index: int, hit: ChunkHit, fts_hit: bool) -> Passage:
         vector_score=hit.similarity,
         fts_hit=fts_hit,
     )
+
+
+def _cache_for(client: object) -> OrderedDict:
+    with _query_cache_lock:
+        cache = _query_caches.get(client)
+        if cache is None:
+            cache = OrderedDict()
+            _query_caches[client] = cache
+        return cache
+
+
+def _embed_while_searching_terms(
+    conn: psycopg.Connection,
+    client: GeminiClient,
+    question: str,
+    user_id: str,
+    document_ids: list[UUID] | None,
+    limit: int,
+    dim: int,
+) -> tuple[list[float], list[ChunkHit]]:
+    """Full-text search does not need the vector. Run it while Gemini embeds."""
+    box: dict[str, object] = {}
+    copied = contextvars.copy_context()
+
+    def run_embed() -> None:
+        try:
+            box["embedding"] = embed_query(client, question, dim=dim)
+        except BaseException as exc:
+            box["error"] = exc
+
+    thread = threading.Thread(
+        target=copied.run,
+        args=(run_embed,),
+        name="query-embed",
+        daemon=True,
+    )
+    thread.start()
+    fts_error: BaseException | None = None
+    fts_hits: list[ChunkHit] = []
+    try:
+        with conn.transaction():
+            fts_hits = _fts_hits(conn, question, user_id, document_ids, limit)
+    except BaseException as exc:
+        fts_error = exc
+    thread.join()
+    embed_error = box.get("error")
+    if isinstance(embed_error, BaseException):
+        raise embed_error
+    if fts_error is not None:
+        raise fts_error
+    embedding = box.get("embedding")
+    if not isinstance(embedding, list):
+        raise RuntimeError("query embedding did not finish")
+    return embedding, fts_hits
 
 
 def _statuses(conn: psycopg.Connection, user_id: str, document_ids: list[UUID]) -> dict[str, str]:

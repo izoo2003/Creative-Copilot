@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 
 import pytest
 
@@ -200,6 +201,55 @@ def test_repeated_transient_failure_moves_to_the_fallback_model() -> None:
     assert result.key_index == 1
     assert result.model == MODELS[1]
     assert seen == [MODELS[0], MODELS[0], MODELS[0], MODELS[1]]
+
+
+def test_a_provider_call_does_not_block_another_call() -> None:
+    pool = make_pool()
+    entered = threading.Semaphore(0)
+    release = threading.Event()
+    errors: list[BaseException] = []
+
+    def call(api_key: str, model: str) -> str:
+        entered.release()
+        if not release.wait(timeout=2):
+            raise TimeoutError("the other call never started")
+        return "ok"
+
+    def run() -> None:
+        try:
+            pool.chat(call)
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    try:
+        assert entered.acquire(timeout=1)
+        assert entered.acquire(timeout=1)
+    finally:
+        release.set()
+    for thread in threads:
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+    assert errors == []
+
+
+def test_the_sdk_waits_longer_than_five_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, int] = {}
+
+    class FakeClient:
+        def __init__(self, *, api_key: str | None = None, http_options=None) -> None:
+            captured["timeout"] = http_options.timeout
+
+    import google.genai as genai
+
+    from copilot.llm.client import GeminiClient
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    GeminiClient(pool=make_pool())._sdk("key-a")
+
+    assert captured["timeout"] >= 10_000
 
 
 def test_classify_quota_transient_and_retry_delay() -> None:

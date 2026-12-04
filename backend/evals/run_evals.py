@@ -73,6 +73,7 @@ def _run_case(client: httpx.Client, connection, user_id: str, phoenix_url: str, 
     turns_out: list[dict] = []
     trace_id = None
     try:
+        client.cookies.clear()
         created = client.post("/api/conversations")
         created.raise_for_status()
         conversation_id = created.json()["id"]

@@ -46,6 +46,27 @@ def read_model_turn(response: Any) -> ModelTurn:
     )
 
 
+def messages_for_model(messages: list, *, history_turns: int = 4) -> list:
+    """Current turn in full. Older turns keep the question and the answer only.
+
+    Tool payloads, SQL, and thought text stay in the checkpoint for the page.
+    Sending them again on the next question spends input tokens the model
+    already turned into an answer. The current turn stays whole so a function
+    call still carries its thought signature.
+    """
+    if history_turns < 1:
+        history_turns = 1
+    start = _last_human_index(messages)
+    if start < 0:
+        return list(messages)
+    kept: list = []
+    for human, answer in _answered_turns(messages[:start])[-history_turns:]:
+        kept.append(human)
+        kept.append(answer)
+    kept.extend(messages[start:])
+    return kept
+
+
 def to_contents(messages: list) -> list:
     """LangGraph messages become Gemini contents. Tool results stay data."""
     from google.genai import types
@@ -245,6 +266,30 @@ def _token(response: Any, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
     return int(value)
+
+
+def _last_human_index(messages: list) -> int:
+    for index in range(len(messages) - 1, -1, -1):
+        if isinstance(messages[index], HumanMessage):
+            return index
+    return -1
+
+
+def _answered_turns(messages: list) -> list[tuple[HumanMessage, AIMessage]]:
+    pairs: list[tuple[HumanMessage, AIMessage]] = []
+    human: HumanMessage | None = None
+    for message in messages:
+        if isinstance(message, HumanMessage):
+            human = message
+            continue
+        if not isinstance(message, AIMessage) or message.tool_calls:
+            continue
+        text = _text(message.content).strip()
+        if human is None or not text:
+            continue
+        pairs.append((human, AIMessage(content=text)))
+        human = None
+    return pairs
 
 
 def _text(content: Any) -> str:

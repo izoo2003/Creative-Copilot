@@ -1,14 +1,99 @@
-import { useEffect, useState, type DragEvent } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { ApiError, listUploads, uploadFile, type UploadStatus } from "./api";
 import { StatusBadge } from "./StatusBadge";
 
 const POLL_MS = 1500;
 
-export function UploadPanel({ conversationId }: { conversationId: string | null }) {
+type UploadActions = {
+  uploads: UploadStatus[];
+  banner: string | null;
+  send: (file: File | undefined) => Promise<void>;
+};
+
+const UploadContext = createContext<UploadActions | null>(null);
+
+export function Uploads({
+  conversationId,
+  children,
+}: {
+  conversationId: string | null;
+  children: ReactNode;
+}) {
+  const actions = useUploadActions(conversationId);
+  return <UploadContext.Provider value={actions}>{children}</UploadContext.Provider>;
+}
+
+export function UploadStatus() {
+  const { uploads, banner } = useUploads();
+  return (
+    <>
+      {banner ? (
+        <p className="banner" role="alert">
+          {banner}
+        </p>
+      ) : null}
+      {uploads.length ? (
+        <ul className="file-chips" aria-label="Uploads">
+          {uploads.map((upload) => (
+            <li key={upload.document_id}>
+              <span className="filename">{upload.filename}</span>
+              <StatusBadge upload={upload} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
+export function AttachButton({ disabled }: { disabled: boolean }) {
+  const { send } = useUploads();
+  const input = useRef<HTMLInputElement>(null);
+
+  return (
+    <>
+      <button
+        type="button"
+        className="attach"
+        disabled={disabled}
+        onClick={() => input.current?.click()}
+      >
+        Attach
+      </button>
+      <input
+        ref={input}
+        className="sr"
+        tabIndex={-1}
+        type="file"
+        accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+        disabled={disabled}
+        onChange={(event) => {
+          void send(event.target.files?.[0]);
+          event.target.value = "";
+        }}
+      />
+    </>
+  );
+}
+
+export function useUploads(): UploadActions {
+  const actions = useContext(UploadContext);
+  if (!actions) throw new Error("Uploads are missing around this chat.");
+  return actions;
+}
+
+export function onComposerDrop(
+  event: DragEvent<HTMLFormElement>,
+  send: (file: File | undefined) => Promise<void>,
+) {
+  event.preventDefault();
+  void send(event.dataTransfer.files[0]);
+}
+
+function useUploadActions(conversationId: string | null): UploadActions {
   const [uploads, setUploads] = useState<UploadStatus[]>([]);
   const [banner, setBanner] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -45,62 +130,7 @@ export function UploadPanel({ conversationId }: { conversationId: string | null 
     }
   }
 
-  function onDrop(event: DragEvent<HTMLLabelElement>) {
-    event.preventDefault();
-    setDragging(false);
-    void send(event.dataTransfer.files[0]);
-  }
-
-  return (
-    <section className="panel" aria-label="Uploads">
-      <h2>Uploads</h2>
-      <label
-        className={dragging ? "drop drop-hot" : "drop"}
-        htmlFor="upload-file"
-        onDragOver={(event) => {
-          event.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
-      >
-        <input
-          id="upload-file"
-          type="file"
-          accept=".pdf,.txt,application/pdf,text/plain"
-          onChange={(event) => {
-            void send(event.target.files?.[0]);
-            event.target.value = "";
-          }}
-        />
-        Drop a PDF or text file, or choose one
-      </label>
-      {banner ? (
-        <p className="banner" role="alert">
-          {banner}
-        </p>
-      ) : null}
-      <ul className="upload-list">
-        {uploads.length === 0 ? <li className="muted">No files yet.</li> : null}
-        {uploads.map((upload) => (
-          <li key={upload.document_id}>
-            <span className="filename">{upload.filename}</span>
-            <StatusBadge upload={upload} />
-            {uploadFacts(upload) ? <span className="muted">{uploadFacts(upload)}</span> : null}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function uploadFacts(upload: UploadStatus): string | null {
-  const parts: string[] = [];
-  if (upload.page_count != null) parts.push(`${upload.page_count} pages`);
-  if (upload.chunk_count != null) parts.push(`${upload.chunk_count} chunks`);
-  if (upload.embed_tokens) parts.push(`${upload.embed_tokens} embed tokens`);
-  if (upload.embed_cost_usd) parts.push(`$${upload.embed_cost_usd.toFixed(4)}`);
-  return parts.length ? parts.join(" · ") : null;
+  return { uploads, banner, send };
 }
 
 function messageFrom(error: unknown): string {

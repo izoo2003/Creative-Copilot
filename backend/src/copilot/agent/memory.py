@@ -9,6 +9,13 @@ import psycopg
 from psycopg.rows import dict_row
 
 _TITLE_LIMIT = 80
+CHAT_LIMIT = 5
+
+_COUNT = """
+SELECT count(*)
+FROM conversations
+WHERE user_id = %(user_id)s
+"""
 
 _INSERT = """
 INSERT INTO conversations (user_id)
@@ -37,6 +44,12 @@ WHERE id = %(id)s AND user_id = %(user_id)s
 RETURNING id
 """
 
+_DELETE = """
+DELETE FROM conversations
+WHERE id = %(id)s AND user_id = %(user_id)s
+RETURNING id
+"""
+
 _READY = """
 SELECT id, filename
 FROM documents
@@ -53,8 +66,12 @@ def conversation_title(message: str) -> str:
     return text[: _TITLE_LIMIT - 1].rstrip() + "…"
 
 
-def create_conversation(conn: psycopg.Connection, user_id: str) -> str:
+def create_conversation(conn: psycopg.Connection, user_id: str) -> str | None:
+    """Insert one chat. Return None when this visitor already has five."""
     with conn.transaction():
+        count = conn.execute(_COUNT, {"user_id": user_id}).fetchone()
+        if count is not None and int(count[0]) >= CHAT_LIMIT:
+            return None
         row = conn.execute(_INSERT, {"user_id": user_id}).fetchone()
     if row is None:
         raise RuntimeError("conversation was not created")
@@ -73,6 +90,20 @@ def conversation_owned(conn: psycopg.Connection, conversation_id: UUID, user_id:
     with conn.transaction():
         row = conn.execute(
             _OWNED,
+            {"id": conversation_id, "user_id": user_id},
+        ).fetchone()
+    return row is not None
+
+
+def delete_conversation(
+    conn: psycopg.Connection,
+    conversation_id: UUID,
+    user_id: str,
+) -> bool:
+    """Remove one owned conversation. Return whether a row was deleted."""
+    with conn.transaction():
+        row = conn.execute(
+            _DELETE,
             {"id": conversation_id, "user_id": user_id},
         ).fetchone()
     return row is not None
