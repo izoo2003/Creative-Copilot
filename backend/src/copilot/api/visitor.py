@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from fastapi import Request, Response
 
 COOKIE_NAME = "copilot_visitor"
+HEADER_NAME = "x-copilot-visitor"
 _MAX_AGE = 60 * 60 * 24 * 365
 _TEST_SECRET = "test-visitor-secret"
 
@@ -39,12 +40,14 @@ def issue_visitor(secret: str) -> tuple[str, str]:
 
 
 def attach_visitor_cookie(response: Response, token: str, *, secure: bool) -> None:
+    # The live page and the API are different sites. Lax cookies stay behind.
+    # None requires Secure, so local http keeps Lax.
     response.set_cookie(
         COOKIE_NAME,
         token,
         max_age=_MAX_AGE,
         httponly=True,
-        samesite="lax",
+        samesite="none" if secure else "lax",
         secure=secure,
         path="/",
     )
@@ -69,7 +72,8 @@ def install_visitor_middleware(app) -> None:
         if not request.url.path.startswith("/api/conversations"):
             return await call_next(request)
         secret = cookie_secret(request)
-        visitor_id = read_visitor(request.cookies.get(COOKIE_NAME), secret)
+        presented = request.cookies.get(COOKIE_NAME) or request.headers.get(HEADER_NAME)
+        visitor_id = read_visitor(presented, secret)
         minted = None
         if visitor_id is None:
             visitor_id, minted = issue_visitor(secret)
@@ -77,4 +81,5 @@ def install_visitor_middleware(app) -> None:
         response = await call_next(request)
         if minted is not None:
             attach_visitor_cookie(response, minted, secure=request.url.scheme == "https")
+            response.headers[HEADER_NAME] = minted
         return response

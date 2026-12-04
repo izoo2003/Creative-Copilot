@@ -98,6 +98,36 @@ export function apiUrl(path: string): string {
   return `${base}${path}`;
 }
 
+const VISITOR_KEY = "copilot.visitor";
+
+function visitorToken(): string | null {
+  try {
+    return localStorage.getItem(VISITOR_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberVisitor(response: Response) {
+  const token = response.headers.get("x-copilot-visitor");
+  if (!token) return;
+  try {
+    localStorage.setItem(VISITOR_KEY, token);
+  } catch {
+    // Storage can be blocked. A same-site cookie still applies.
+  }
+}
+
+function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const token = visitorToken();
+  if (token) headers.set("x-copilot-visitor", token);
+  return fetch(apiUrl(path), { ...init, headers, credentials: "include" }).then((response) => {
+    rememberVisitor(response);
+    return response;
+  });
+}
+
 export function traceUrl(traceId: string): string {
   const phoenix = (import.meta.env.VITE_PHOENIX_UI_URL ?? "http://localhost:6006").replace(/\/$/, "");
   return `${phoenix}/redirects/traces/${traceId}`;
@@ -124,12 +154,12 @@ export type AdRow = {
 };
 
 export async function listAds(): Promise<AdRow[]> {
-  const body: { ads: AdRow[] } = await readJson(await fetch(apiUrl("/api/ads")));
+  const body: { ads: AdRow[] } = await readJson(await apiFetch("/api/ads"));
   return body.ads;
 }
 
 export async function listUploads(): Promise<UploadStatus[]> {
-  return readJson(await fetch(apiUrl("/api/uploads")));
+  return readJson(await apiFetch("/api/uploads"));
 }
 
 export async function uploadFile(
@@ -140,7 +170,7 @@ export async function uploadFile(
   body.append("file", file);
   if (conversationId) body.append("conversation_id", conversationId);
   return readJson(
-    await fetch(apiUrl("/api/uploads"), {
+    await apiFetch("/api/uploads", {
       method: "POST",
       body,
     }),
@@ -155,31 +185,31 @@ export type Conversation = {
 };
 
 export async function listConversations(): Promise<Conversation[]> {
-  return readJson(await fetch(apiUrl("/api/conversations")));
+  return readJson(await apiFetch("/api/conversations"));
 }
 
 export async function createConversation(): Promise<string> {
   const created: { id: string } = await readJson(
-    await fetch(apiUrl("/api/conversations"), { method: "POST" }),
+    await apiFetch("/api/conversations", { method: "POST" }),
   );
   return created.id;
 }
 
 export async function deleteConversation(conversationId: string): Promise<void> {
-  const response = await fetch(apiUrl(`/api/conversations/${conversationId}`), { method: "DELETE" });
+  const response = await apiFetch(`/api/conversations/${conversationId}`, { method: "DELETE" });
   if (!response.ok) await readJson(response);
 }
 
 export async function getMessages(conversationId: string): Promise<HistoryMessage[]> {
   const body: { messages: HistoryMessage[] } = await readJson(
-    await fetch(apiUrl(`/api/conversations/${conversationId}/messages`)),
+    await apiFetch(`/api/conversations/${conversationId}/messages`),
   );
   return body.messages;
 }
 
 export async function sendMessage(conversationId: string, message: string): Promise<ChatReply> {
   return readJson(
-    await fetch(apiUrl(`/api/conversations/${conversationId}/messages`), {
+    await apiFetch(`/api/conversations/${conversationId}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message }),

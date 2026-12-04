@@ -281,6 +281,28 @@ def test_a_tampered_cookie_is_replaced(monkeypatch) -> None:
     minted = response.cookies.get(COOKIE_NAME)
     assert response.status_code == 200
     assert read_visitor(minted, _VISITOR_SECRET) not in {None, _VISITOR}
+    assert response.headers["x-copilot-visitor"] == minted
+
+
+def test_the_visitor_header_is_the_same_person(monkeypatch) -> None:
+    seen: list[str] = []
+
+    def _list(conn, user_id):
+        seen.append(user_id)
+        return []
+
+    monkeypatch.setattr("copilot.api.chat.list_conversations", _list)
+    app = FastAPI()
+    register_chat_routes(app)
+    app.state.pool = _Pool()
+    app.state.settings = _visitor_settings()
+    token = sign_visitor(_VISITOR, _VISITOR_SECRET)
+
+    response = TestClient(app).get("/api/conversations", headers={"x-copilot-visitor": token})
+
+    assert response.status_code == 200
+    assert seen == [_VISITOR]
+    assert "x-copilot-visitor" not in response.headers
 
 
 def test_the_sixth_chat_is_refused(monkeypatch) -> None:
